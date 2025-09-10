@@ -39,10 +39,8 @@ class EventHandlers:
             return await EventHandlers._create_event_with_title(update, title, user)
         else:
             # Initiate dialog
-            await update.message.reply_text(
-                "🎉 Creating new event\n\n"
-                "Enter event name:"
-            )
+            await update.message.reply_text("🎉 Creating new event\n\n"
+                                            "Enter event name:")
             return WAITING_EVENT_NAME
 
     @staticmethod
@@ -64,12 +62,7 @@ class EventHandlers:
         # Create event
         creator_name = user.full_name or user.username or f"User {user.id}"
         chat_id = update.effective_chat.id
-        event = Event(
-            title=title,
-            creator_id=user.id,
-            creator_name=creator_name,
-            chat_id=chat_id
-        )
+        event = Event(title=title, creator_id=user.id, creator_name=creator_name, chat_id=chat_id)
 
         # Create Telegraph page
         telegraph_result = telegraph.create_page(event)
@@ -80,6 +73,9 @@ class EventHandlers:
         # Save event and set as current
         event.save()
         event.set_current_for_user(user.id, chat_id)
+
+        # Update main page
+        telegraph.update_main_page_for_chat(chat_id)
 
         # Send link
         if event.telegraph_url:
@@ -122,6 +118,7 @@ class EventHandlers:
         event.description = description
         event.save()
         telegraph.update_page(event)
+        telegraph.update_main_page_for_chat(chat_id)
 
         await update.message.reply_text("✅ Done")
 
@@ -160,6 +157,7 @@ class EventHandlers:
         event.date = date_str
         event.save()
         telegraph.update_page(event)
+        telegraph.update_main_page_for_chat(chat_id)
 
         await update.message.reply_text("✅ Done")
 
@@ -205,6 +203,7 @@ class EventHandlers:
         event.price = price
         event.save()
         telegraph.update_page(event)
+        telegraph.update_main_page_for_chat(chat_id)
 
         await update.message.reply_text("✅ Done")
 
@@ -243,6 +242,7 @@ class EventHandlers:
         event.location = location
         event.save()
         telegraph.update_page(event)
+        telegraph.update_main_page_for_chat(chat_id)
 
         await update.message.reply_text("✅ Done")
 
@@ -292,6 +292,7 @@ class EventHandlers:
         event.max_members = max_members
         event.save()
         telegraph.update_page(event)
+        telegraph.update_main_page_for_chat(chat_id)
 
         await update.message.reply_text("✅ Done")
 
@@ -308,7 +309,7 @@ class EventHandlers:
 
         # Get the last created event
         last_event = user_events[-1]
-        
+
         # Create confirmation keyboard
         keyboard = [
             [InlineKeyboardButton("✅ Yes, delete", callback_data=f"delete_final:{last_event.id}")],
@@ -451,6 +452,32 @@ class EventHandlers:
         reply_markup = InlineKeyboardMarkup(keyboard)
         await update.message.reply_text("📋 Main Menu:", reply_markup=reply_markup)
 
+    @staticmethod
+    async def main_page(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Get or create main page with all events"""
+        chat_id = update.effective_chat.id
+        events = Event.get_chat_events(chat_id)
+
+        # Get or create main page
+        telegraph_result = telegraph.get_or_create_main_page(chat_id, events)
+
+        if telegraph_result and telegraph_result.get('url'):
+            if events:
+                await update.message.reply_text(
+                    f"📋 **Main Page**\n\n"
+                    f"🔗 {telegraph_result['url']}\n\n"
+                    f"This page contains links to all {len(events)} events in this chat.\n"
+                    f"The page automatically updates when events are added or modified."
+                )
+            else:
+                await update.message.reply_text(
+                    f"📋 **Main Page**\n\n"
+                    f"🔗 {telegraph_result['url']}\n\n"
+                    f"No events available yet. The page will update automatically when events are created."
+                )
+        else:
+            await update.message.reply_text("❌ Could not create main page.")
+
 
 class CallbackHandlers:
     """Callback query handlers"""
@@ -497,6 +524,7 @@ class CallbackHandlers:
 
         if event.add_member(user_id, confirmed=False):
             telegraph.update_page(event)
+            telegraph.update_main_page_for_chat(event.chat_id)
             await query.edit_message_text(
                 f"✅ You have been added to the participants list of event '{event.title}'!\n"
                 "Don't forget to confirm your participation."
@@ -516,6 +544,7 @@ class CallbackHandlers:
 
         if event.confirm_member(user_id):
             telegraph.update_page(event)
+            telegraph.update_main_page_for_chat(event.chat_id)
             await query.edit_message_text(f"✅ Your participation in event '{event.title}' confirmed!")
         else:
             await query.edit_message_text("❌ Could not confirm participation.")
@@ -532,6 +561,7 @@ class CallbackHandlers:
 
         if event.add_member(user_id, confirmed=True):
             telegraph.update_page(event)
+            telegraph.update_main_page_for_chat(event.chat_id)
             await query.edit_message_text(f"🔥 You are confirmed as a participant of event '{event.title}'!")
         else:
             await query.edit_message_text("❌ Could not join the event.")
@@ -619,7 +649,9 @@ class CallbackHandlers:
             return
 
         event_title = event.title
+        chat_id = event.chat_id
         if event.delete():
+            telegraph.update_main_page_for_chat(chat_id)
             await query.edit_message_text(f"✅ Event '{event_title}' successfully deleted!")
         else:
             await query.edit_message_text("❌ Could not delete event.")

@@ -37,6 +37,7 @@ async def start_command(update: Update, context) -> None:
         "📋 *View:*\n"
         "/get_events - show all events with links\n"
         "/my_events - show your events\n"
+        "/main_page - create main page with all events\n"
         "/menu - show navigation menu\n"
         "/help - list all commands\n\n"
         "💡 *Tip:* After creating an event, all setting commands apply to the last created event."
@@ -71,6 +72,7 @@ async def help_command(update: Update, context) -> None:
         "📋 *View events:*\n"
         "/get_events - show all events with links\n"
         "/my_events - show your events\n"
+        "/main_page - create main page with all events\n"
         "/menu - show navigation menu\n\n"
         "💡 *Important:* Setting commands apply to your last created event."
     )
@@ -154,6 +156,7 @@ def main() -> None:
     application.add_handler(CommandHandler("my_events", EventHandlers.my_events))
     application.add_handler(CommandHandler("delete_event", EventHandlers.delete_event))
     application.add_handler(CommandHandler("menu", EventHandlers.menu))
+    application.add_handler(CommandHandler("main_page", EventHandlers.main_page))
 
     # Callback обработчик для кнопок
     application.add_handler(CallbackQueryHandler(CallbackHandlers.handle_callback))

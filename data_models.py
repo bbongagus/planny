@@ -225,3 +225,45 @@ class Event:
             'telegraph_path': self.telegraph_path,
             'telegraph_url': self.telegraph_url
         }
+
+
+class ChatMainPage:
+    """Model for chat main page"""
+
+    def __init__(self, chat_id: int):
+        self.chat_id = chat_id
+        self.telegraph_path = None
+        self.telegraph_url = None
+        self.created_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+        self.updated_at = self.created_at
+
+    def save(self) -> None:
+        """Save main page info to Redis"""
+        page_data = {
+            'chat_id': self.chat_id,
+            'telegraph_path': self.telegraph_path or '',
+            'telegraph_url': self.telegraph_url or '',
+            'created_at': self.created_at,
+            'updated_at': self.updated_at
+        }
+        r.hset(f"chat:{self.chat_id}:main_page", mapping=page_data)
+
+    @classmethod
+    def get(cls, chat_id: int) -> Optional['ChatMainPage']:
+        """Get main page info from Redis"""
+        page_data = r.hgetall(f"chat:{chat_id}:main_page")
+        if not page_data:
+            return None
+
+        page = cls(int(page_data['chat_id']))
+        page.telegraph_path = page_data['telegraph_path'] if page_data['telegraph_path'] else None
+        page.telegraph_url = page_data['telegraph_url'] if page_data['telegraph_url'] else None
+        page.created_at = page_data['created_at']
+        page.updated_at = page_data['updated_at']
+
+        return page
+
+    def update_timestamp(self) -> None:
+        """Update the last modified timestamp"""
+        self.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
+        self.save()

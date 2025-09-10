@@ -1,5 +1,7 @@
 import logging
-from typing import Optional
+import re
+from datetime import datetime, date
+from typing import Optional, Tuple
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ConversationHandler
 from data_models import Event, User
@@ -8,7 +10,62 @@ from telegraph_manager import TelegraphManager
 logger = logging.getLogger(__name__)
 
 # States for ConversationHandler
-WAITING_EVENT_NAME, WAITING_DATE, WAITING_PRICE, WAITING_LOCATION, WAITING_MEMBERS, WAITING_DESCRIPTION = range(6)
+WAITING_EVENT_NAME, WAITING_DATE, WAITING_PRICE, WAITING_LOCATION, WAITING_MEMBERS, WAITING_DESCRIPTION, WAITING_DATES = range(
+    7
+)
+
+
+def parse_date(date_str: str) -> Optional[date]:
+    """Parse date string in various formats"""
+    date_str = date_str.strip()
+
+    # Common date formats
+    formats = [
+        '%Y-%m-%d',  # 2025-01-15
+        '%d.%m.%Y',  # 15.01.2025
+        '%d/%m/%Y',  # 15/01/2025
+        '%d-%m-%Y',  # 15-01-2025
+        '%Y.%m.%d',  # 2025.01.15
+        '%Y/%m/%d',  # 2025/01/15
+        '%d.%m.%y',  # 15.01.25
+        '%d/%m/%y',  # 15/01/25
+        '%d-%m-%y',  # 15-01-25
+    ]
+
+    for fmt in formats:
+        try:
+            parsed_date = datetime.strptime(date_str, fmt).date()
+            return parsed_date
+        except ValueError:
+            continue
+
+    return None
+
+
+def parse_date_with_time(date_str: str) -> Tuple[Optional[date], str]:
+    """Parse date string and return both parsed date and original string"""
+    # Try to extract just the date part for parsing
+    date_part = date_str
+
+    # Look for date patterns
+    date_patterns = [
+        r'\d{4}-\d{1,2}-\d{1,2}',  # 2025-01-15
+        r'\d{1,2}\.\d{1,2}\.\d{4}',  # 15.01.2025
+        r'\d{1,2}/\d{1,2}/\d{4}',  # 15/01/2025
+        r'\d{1,2}-\d{1,2}-\d{4}',  # 15-01-2025
+        r'\d{4}\.\d{1,2}\.\d{1,2}',  # 2025.01.15
+        r'\d{4}/\d{1,2}/\d{1,2}',  # 2025/01/15
+    ]
+
+    for pattern in date_patterns:
+        match = re.search(pattern, date_str)
+        if match:
+            date_part = match.group()
+            break
+
+    parsed_date = parse_date(date_part)
+    return parsed_date, date_str
+
 
 # Initialize Telegraph manager
 telegraph = TelegraphManager()
@@ -154,12 +211,28 @@ class EventHandlers:
             await update.message.reply_text("❌ No active event for editing.")
             return
 
-        event.date = date_str
-        event.save()
-        telegraph.update_page(event)
-        telegraph.update_main_page_for_chat(chat_id)
+        # Parse date and keep original string
+        parsed_date, original_str = parse_date_with_time(date_str)
 
-        await update.message.reply_text("✅ Done")
+        if parsed_date:
+            event.start_date = parsed_date
+            event.date = original_str  # Keep original string for display
+            event.save()
+            telegraph.update_page(event)
+            telegraph.update_main_page_for_chat(chat_id)
+
+            await update.message.reply_text(
+                f"✅ Date set to: {original_str} (parsed as {parsed_date.strftime('%Y-%m-%d')})"
+            )
+        else:
+            await update.message.reply_text(
+                f"❌ Could not parse date '{date_str}'. Please use formats like:\n"
+                "• 2025-01-15\n"
+                "• 15.01.2025\n"
+                "• 15/01/2025\n"
+                "• January 15 18:00\n"
+                "• 15.01.2025 18:00"
+            )
 
     @staticmethod
     async def set_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Optional[int]:
@@ -453,6 +526,90 @@ class EventHandlers:
         await update.message.reply_text("📋 Main Menu:", reply_markup=reply_markup)
 
     @staticmethod
+    async def set_dates(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Optional[int]:
+        """Set event start and end dates command"""
+        user_id = update.effective_user.id
+
+        if context.args and len(context.args) >= 2:
+            # If both dates passed as arguments
+            start_date_str = context.args[0]
+            end_date_str = context.args[1]
+            return await EventHandlers._set_event_dates(update, user_id, start_date_str, end_date_str)
+        else:
+            # Initiate dialog
+            await update.message.reply_text(
+                "📅 Enter start and end dates separated by space:\n"
+                "Example: 2025-01-15 2025-01-20\n"
+                "Supported formats: YYYY-MM-DD, DD.MM.YYYY, DD/MM/YYYY"
+            )
+            return WAITING_DATES
+
+    @staticmethod
+    async def handle_dates(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+        """Handle dates in dialog"""
+        dates_str = update.message.text.strip()
+        user_id = update.effective_user.id
+
+        # Split by space and take first two parts
+        parts = dates_str.split()
+        if len(parts) >= 2:
+            start_date_str = parts[0]
+            end_date_str = parts[1]
+            await EventHandlers._set_event_dates(update, user_id, start_date_str, end_date_str)
+        else:
+            await update.message.reply_text(
+                "❌ Please provide both start and end dates separated by space.\n"
+                "Example: 2025-01-15 2025-01-20"
+            )
+
+        return ConversationHandler.END
+
+    @staticmethod
+    async def _set_event_dates(update: Update, user_id: int, start_date_str: str, end_date_str: str) -> None:
+        """Set event start and end dates"""
+        chat_id = update.effective_chat.id
+        event = Event.get_current_for_user(user_id, chat_id)
+        if not event:
+            await update.message.reply_text("❌ No active event for editing.")
+            return
+
+        # Parse both dates
+        start_date = parse_date(start_date_str)
+        end_date = parse_date(end_date_str)
+
+        if not start_date:
+            await update.message.reply_text(f"❌ Could not parse start date '{start_date_str}'")
+            return
+
+        if not end_date:
+            await update.message.reply_text(f"❌ Could not parse end date '{end_date_str}'")
+            return
+
+        if start_date > end_date:
+            await update.message.reply_text("❌ Start date cannot be after end date")
+            return
+
+        # Set dates
+        event.start_date = start_date
+        event.end_date = end_date
+
+        # Update display date to show range
+        if start_date == end_date:
+            event.date = start_date.strftime('%Y-%m-%d')
+        else:
+            event.date = f"{start_date.strftime('%Y-%m-%d')} - {end_date.strftime('%Y-%m-%d')}"
+
+        event.save()
+        telegraph.update_page(event)
+        telegraph.update_main_page_for_chat(chat_id)
+
+        await update.message.reply_text(
+            f"✅ Dates set:\n"
+            f"Start: {start_date.strftime('%Y-%m-%d')}\n"
+            f"End: {end_date.strftime('%Y-%m-%d')}"
+        )
+
+    @staticmethod
     async def main_page(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         """Get or create main page with all events"""
         chat_id = update.effective_chat.id
@@ -477,6 +634,45 @@ class EventHandlers:
                 )
         else:
             await update.message.reply_text("❌ Could not create main page.")
+
+    @staticmethod
+    async def check_notifications(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        """Manual check for notifications (admin command)"""
+        from notification_service import get_notification_service
+        from data_models import NotificationManager
+
+        user_id = update.effective_user.id
+        chat_id = update.effective_chat.id
+
+        # Simple admin check - only creator of events can trigger this
+        user_events = Event.get_user_events(user_id, chat_id)
+        if not user_events:
+            await update.message.reply_text("❌ Only event creators can check notifications.")
+            return
+
+        # Get events for tomorrow
+        events_tomorrow = NotificationManager.get_events_for_tomorrow()
+        chat_events = [e for e in events_tomorrow if e.chat_id == chat_id]
+
+        if not chat_events:
+            await update.message.reply_text("📋 No events scheduled for tomorrow in this chat.")
+            return
+
+        # Send notification for each event
+        bot = context.bot
+        notification_service = get_notification_service(bot)
+        if not notification_service:
+            await update.message.reply_text("❌ Notification service not available.")
+            return
+
+        sent_count = 0
+        for event in chat_events:
+            success = await notification_service.send_event_reminder(event)
+            if success:
+                NotificationManager.mark_event_as_notified(event)
+                sent_count += 1
+
+        await update.message.reply_text(f"✅ Sent {sent_count} notification(s) for tomorrow's events.")
 
 
 class CallbackHandlers:

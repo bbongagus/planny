@@ -1,9 +1,12 @@
 import json
+import logging
 import redis
 import uuid
 from datetime import datetime
 from typing import Dict, List, Optional
 from config import REDIS_URL, MAX_MEMBERS_DEFAULT
+
+logger = logging.getLogger(__name__)
 
 # Подключение к Redis
 r = redis.from_url(REDIS_URL, decode_responses=True)
@@ -62,7 +65,7 @@ class Event:
     ):
         self.id = event_id or str(uuid.uuid4())[:8]
         self.title = title
-        self.description = description or f"Событие: {title}"
+        self.description = description or f"-"
         self.creator_id = creator_id
         self.creator_name = creator_name
         self.chat_id = chat_id
@@ -72,6 +75,9 @@ class Event:
         self.price = None
         self.location = None
         self.date = None
+        self.start_date = None
+        self.end_date = None
+        self.is_notified = False
         self.created_at = datetime.now().strftime("%Y-%m-%d %H:%M")
         self.telegraph_path = None
         self.telegraph_url = None
@@ -91,6 +97,9 @@ class Event:
             'price': self.price if self.price is not None else 'None',
             'location': self.location or '',
             'date': self.date or '',
+            'start_date': self.start_date.isoformat() if self.start_date else '',
+            'end_date': self.end_date.isoformat() if self.end_date else '',
+            'is_notified': str(self.is_notified),
             'created_at': self.created_at,
             'telegraph_path': self.telegraph_path or '',
             'telegraph_url': self.telegraph_url or ''
@@ -110,14 +119,25 @@ class Event:
         if not event_data:
             return None
 
-        event = cls(
-            title=event_data['title'],
-            creator_id=int(event_data['creator_id']),
-            creator_name=event_data['creator_name'],
-            chat_id=int(event_data['chat_id']),
-            description=event_data['description'],
-            event_id=event_data['id']
-        )
+        # Check for required fields
+        required_fields = ['title', 'creator_id', 'creator_name', 'chat_id', 'description', 'id']
+        for field in required_fields:
+            if field not in event_data:
+                logger.warning(f"Event {event_id} missing required field: {field}")
+                return None
+
+        try:
+            event = cls(
+                title=event_data['title'],
+                creator_id=int(event_data['creator_id']),
+                creator_name=event_data['creator_name'],
+                chat_id=int(event_data['chat_id']),
+                description=event_data['description'],
+                event_id=event_data['id']
+            )
+        except (ValueError, KeyError) as e:
+            logger.error(f"Error creating event {event_id}: {e}")
+            return None
 
         # Восстанавливаем данные
         event.confirmed = json.loads(event_data['confirmed']) if event_data['confirmed'] else []
@@ -126,6 +146,25 @@ class Event:
         event.price = float(event_data['price']) if event_data['price'] != 'None' else None
         event.location = event_data['location'] if event_data['location'] else None
         event.date = event_data['date'] if event_data['date'] else None
+
+        # Parse dates
+        if event_data.get('start_date'):
+            try:
+                event.start_date = datetime.fromisoformat(event_data['start_date']).date()
+            except:
+                event.start_date = None
+        else:
+            event.start_date = None
+
+        if event_data.get('end_date'):
+            try:
+                event.end_date = datetime.fromisoformat(event_data['end_date']).date()
+            except:
+                event.end_date = None
+        else:
+            event.end_date = None
+
+        event.is_notified = event_data.get('is_notified', 'False') == 'True'
         event.created_at = event_data['created_at']
         event.telegraph_path = event_data['telegraph_path'] if event_data['telegraph_path'] else None
         event.telegraph_url = event_data['telegraph_url'] if event_data['telegraph_url'] else None
@@ -221,6 +260,9 @@ class Event:
             'price': self.price,
             'location': self.location,
             'date': self.date,
+            'start_date': self.start_date,
+            'end_date': self.end_date,
+            'is_notified': self.is_notified,
             'created_at': self.created_at,
             'telegraph_path': self.telegraph_path,
             'telegraph_url': self.telegraph_url
@@ -267,3 +309,40 @@ class ChatMainPage:
         """Update the last modified timestamp"""
         self.updated_at = datetime.now().strftime("%Y-%m-%d %H:%M")
         self.save()
+
+
+class NotificationManager:
+    """Manager for event notifications"""
+
+    @staticmethod
+    def get_events_for_tomorrow() -> List[Event]:
+        """Get events that start tomorrow and haven't been notified"""
+        from datetime import date, timedelta
+
+        tomorrow = date.today() + timedelta(days=1)
+        events_to_notify = []
+
+        # Get all event IDs from Redis
+        all_keys = r.keys("event:*")
+
+        for key in all_keys:
+            event_id = key.split(":")[1]
+            event = Event.get(event_id)
+
+            if event and event.start_date and not event.is_notified:
+                if event.start_date == tomorrow:
+                    events_to_notify.append(event)
+
+        return events_to_notify
+
+    @staticmethod
+    def mark_event_as_notified(event: Event) -> None:
+        """Mark event as notified"""
+        event.is_notified = True
+        event.save()
+
+    @staticmethod
+    def get_events_by_chat(chat_id: int) -> List[Event]:
+        """Get events for specific chat that need notification"""
+        all_events = NotificationManager.get_events_for_tomorrow()
+        return [event for event in all_events if event.chat_id == chat_id]

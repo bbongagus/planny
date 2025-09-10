@@ -1,0 +1,45 @@
+version: '3.8'
+
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: planny_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  planny_bot:
+    build: .
+    container_name: planny_bot
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      - BOT_TOKEN=${BOT_TOKEN}
+      - TELEGRAPH_ACCESS_TOKEN=${TELEGRAPH_ACCESS_TOKEN}
+      - TELEGRAPH_AUTHOR_NAME=${TELEGRAPH_AUTHOR_NAME:-Planny}
+      - REDIS_URL=redis://redis:6379
+      - MAX_MEMBERS_DEFAULT=${MAX_MEMBERS_DEFAULT:-10}
+    env_file:
+      - .env
+    volumes:
+      - ./logs:/app/logs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import redis; r = redis.from_url('redis://redis:6379'); r.ping()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  redis_data:
+    driver: local

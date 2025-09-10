@@ -2,10 +2,12 @@
 # -*- coding: utf-8 -*-
 
 import logging
+import asyncio
 from telegram import Update
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, ConversationHandler, MessageHandler, filters
 from config import BOT_TOKEN
-from handlers import EventHandlers, CallbackHandlers, cancel, WAITING_EVENT_NAME, WAITING_DATE, WAITING_PRICE, WAITING_LOCATION, WAITING_MEMBERS, WAITING_DESCRIPTION
+from handlers import EventHandlers, CallbackHandlers, cancel, WAITING_EVENT_NAME, WAITING_DATE, WAITING_PRICE, WAITING_LOCATION, WAITING_MEMBERS, WAITING_DESCRIPTION, WAITING_DATES
+from notification_service import get_notification_service
 
 # Настройка логирования
 logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', level=logging.INFO)
@@ -26,6 +28,7 @@ async def start_command(update: Update, context) -> None:
         "⚙️ *Event settings:*\n"
         "/set_description [text] - set event description\n"
         "/set_date [date] - set event date\n"
+        "/set_dates [start] [end] - set event date range\n"
         "/set_price [amount] - set participation price\n"
         "/set_location [place] - set event location\n"
         "/set_members [count] - set participant limit\n"
@@ -58,6 +61,8 @@ async def help_command(update: Update, context) -> None:
         "Example: `/set_description Playing padel on the court`\n\n"
         "/set_date Date - set event date\n"
         "Example: `/set_date January 15 18:00`\n\n"
+        "/set_dates StartDate EndDate - set event date range\n"
+        "Example: `/set_dates 2025-01-15 2025-01-20`\n\n"
         "/set_price Amount - set participation price\n"
         "Example: `/set_price 1500`\n\n"
         "/set_location Place - set event location\n"
@@ -77,6 +82,19 @@ async def help_command(update: Update, context) -> None:
         "💡 *Important:* Setting commands apply to your last created event."
     )
     await update.message.reply_text(help_text, parse_mode='Markdown')
+
+
+async def start_notification_service(application):
+    """Start the notification service in background"""
+    try:
+        bot = application.bot
+        notification_service = get_notification_service(bot)
+
+        # Start notification loop in background
+        asyncio.create_task(notification_service.start_notification_loop())
+        logger.info("Notification service started")
+    except Exception as e:
+        logger.error(f"Failed to start notification service: {e}")
 
 
 def main() -> None:
@@ -148,6 +166,16 @@ def main() -> None:
     )
     application.add_handler(set_description_conv)
 
+    # ConversationHandler for setting dates range
+    set_dates_conv = ConversationHandler(
+        entry_points=[CommandHandler("set_dates", EventHandlers.set_dates)],
+        states={
+            WAITING_DATES: [MessageHandler(filters.TEXT & ~filters.COMMAND, EventHandlers.handle_dates)],
+        },
+        fallbacks=[CommandHandler("cancel", cancel)],
+    )
+    application.add_handler(set_dates_conv)
+
     # Participation and view commands
     application.add_handler(CommandHandler("attend", EventHandlers.attend))
     application.add_handler(CommandHandler("confirm", EventHandlers.confirm))
@@ -157,12 +185,18 @@ def main() -> None:
     application.add_handler(CommandHandler("delete_event", EventHandlers.delete_event))
     application.add_handler(CommandHandler("menu", EventHandlers.menu))
     application.add_handler(CommandHandler("main_page", EventHandlers.main_page))
+    application.add_handler(CommandHandler("check_notifications", EventHandlers.check_notifications))
 
     # Callback обработчик для кнопок
     application.add_handler(CallbackQueryHandler(CallbackHandlers.handle_callback))
 
     # Start the bot
     logger.info("Starting Planny v2 bot...")
+
+    # Start notification service
+    if application.job_queue:
+        application.job_queue.run_once(start_notification_service, when=1)
+
     application.run_polling(allowed_updates=Update.ALL_TYPES)
 
 

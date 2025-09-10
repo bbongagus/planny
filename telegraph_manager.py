@@ -91,43 +91,50 @@ class TelegraphManager:
 
     def _generate_page_content(self, event: Event) -> List[Dict]:
         """Generate content for Telegraph page"""
-        content = [
-            {
-                "tag": "h3",
-                "children": [{
-                    "tag": "strong",
-                    "children": [event.title]
-                }]
-            },
-            {
-                "tag": "p",
-                "children": [f"📝 {event.description}"]
-            },
-            {
-                "tag": "br"
-            },
-        ]
+        content = []
 
-        # Date
-        if event.date:
-            content.extend(
-                [
-                    {
-                        "tag": "h4",
-                        "children": [{
-                            "tag": "strong",
-                            "children": ["Date and Time"]
-                        }]
-                    },
+        # Add description only if it's meaningful
+        if event.description and event.description.strip() and event.description != f"Событие: {event.title}":
+            content.extend([
+                {
+                    "tag": "p",
+                    "children": [f"{event.description}"]
+                },
+                {
+                    "tag": "br"
+                },
+            ])
+
+            # Date
+            # if event.date or event.start_date:
+            #     content.extend([
+            #         {
+            #             "tag": "h6",
+            #             "children": [{
+            #                 "tag": "strong",
+            #                 "children": ["Dates"]
+            #             }]
+            #         },
+            #     ])
+
+            #     if event.date:
+            #         content.append({"tag": "p", "children": [event.date]})
+
+        if event.start_date:
+            if event.end_date and event.start_date != event.end_date:
+                content.append({'tag': "h6", "children": {"tag": "strong", "children": ["Period"]}})
+                content.append(
                     {
                         "tag": "p",
-                        "children": [event.date]
-                    },
-                    {
-                        "tag": "br"
-                    },
-                ]
-            )
+                        "children": [
+                            f"{event.start_date.strftime('%Y-%m-%d')} - {event.end_date.strftime('%Y-%m-%d')}"
+                        ]
+                    }
+                )
+            else:
+                content.append({"tag": "p", "children": [f"{event.start_date.strftime('%Y-%m-%d')}"]})
+
+            content.append({"tag": "br"})
 
         # Participants - unified list
         confirmed_count = len(event.confirmed)
@@ -137,15 +144,11 @@ class TelegraphManager:
         content.extend(
             [
                 {
-                    "tag": "h4",
+                    "tag": "h6",
                     "children": [{
                         "tag": "strong",
                         "children": [f"Participants ({total_count}/{event.max_members})"]
                     }]
-                },
-                {
-                    "tag": "p",
-                    "children": [f"Maximum participants: {event.max_members}"]
                 },
                 {
                     "tag": "br"
@@ -179,10 +182,10 @@ class TelegraphManager:
             content.extend(
                 [
                     {
-                        "tag": "h4",
+                        "tag": "h6",
                         "children": [{
                             "tag": "strong",
-                            "children": ["Participation Cost"]
+                            "children": ["Cost"]
                         }]
                     },
                     {
@@ -200,7 +203,7 @@ class TelegraphManager:
             content.extend(
                 [
                     {
-                        "tag": "h4",
+                        "tag": "h6",
                         "children": [{
                             "tag": "strong",
                             "children": ["Location"]
@@ -215,23 +218,6 @@ class TelegraphManager:
                     },
                 ]
             )
-
-        # Creation info
-        content.extend(
-            [
-                {
-                    "tag": "hr"
-                },
-                {
-                    "tag": "p",
-                    "children": [f"Created: {event.created_at}"]
-                },
-                {
-                    "tag": "p",
-                    "children": [f"Organizer: {event.creator_name}"]
-                },
-            ]
-        )
 
         return content
 
@@ -403,11 +389,24 @@ class TelegraphManager:
                 },
             ]
 
-            if event.description:
+            if event.description and event.description.strip() and event.description != f"Событие: {event.title}":
                 event_content.append({"tag": "p", "children": [f"Description: {event.description}"]})
 
+            # Date information
             if event.date:
                 event_content.append({"tag": "p", "children": [f"Date: {event.date}"]})
+            elif event.start_date:
+                if event.end_date and event.start_date != event.end_date:
+                    event_content.append(
+                        {
+                            "tag": "p",
+                            "children": [
+                                f"Period: {event.start_date.strftime('%Y-%m-%d')} - {event.end_date.strftime('%Y-%m-%d')}"
+                            ]
+                        }
+                    )
+                else:
+                    event_content.append({"tag": "p", "children": [f"Date: {event.start_date.strftime('%Y-%m-%d')}"]})
 
             if event.location:
                 event_content.append({"tag": "p", "children": [f"Location: {event.location}"]})

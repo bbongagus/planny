@@ -1,4 +1,4 @@
-# Planny v2 - Event Management Bot
+Planny - Event Management Bot For Telegram Chats
 
 A Telegram bot for creating and managing events with Telegraph integration and automatic notifications.
 
